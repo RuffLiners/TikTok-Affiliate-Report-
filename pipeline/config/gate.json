@@ -1,0 +1,10 @@
+{
+  "_doc": "Validation gate settings. A failed check blocks publishing. Edit here, commit, and the next run uses it.",
+  "windowMaxLagDays": 3,
+  "sellerCenterTolerancePct": 2,
+  "sellerCenterLines": ["grossRevenue", "gmv", "gmvMaxSpend"],
+  "_enabledLines": "Scorecard lines that must have a value for the newest complete week. gmvCofunded is entered by hand; contestAffiliates is monthly only.",
+  "enabledLines": ["grossRevenue", "gmv", "gmvMaxSpend", "gmvMaxRoi", "targetInvites", "eukaMessages", "emails", "samplesApproved", "creatorsPosted", "videos", "views", "usageRightsCreators"],
+  "_zeroDropFlags": "Metrics allowed to fall to 0 from above 0 for one report date, e.g. {\"2026-11-30\": [\"d30.samples\", \"scorecard.emails\"]}. Names are the ones the failed check prints.",
+  "zeroDropFlags": {}
+}

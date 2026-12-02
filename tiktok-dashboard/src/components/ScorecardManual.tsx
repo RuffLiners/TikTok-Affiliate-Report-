@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react'
 import { addDays, monthRanges, weekRanges, LINE_BY_KEY, LineKey } from '@/lib/scorecard'
 
-type Mode = 'week' | 'month' | 'month_check'
+// week_check is stored as period_type month_check keyed by the week's Sunday; the Monday run's gate reads it
+type Mode = 'week' | 'month' | 'month_check' | 'week_check'
 const COFUNDED: LineKey[] = ['gmvCofunded']
 const HISTORY: { key: LineKey; hint: string }[] = [
   { key: 'grossRevenue', hint: 'Only for periods before Euka history (before 2025-10-28)' },
@@ -15,6 +16,11 @@ const CHECKS: { key: LineKey; hint: string }[] = [
   { key: 'gmv', hint: 'Seller Center Shop analytics, "GMV"' },
   { key: 'gmvMaxSpend', hint: 'Seller Center Ads dashboard, cost' },
   { key: 'gmvMaxRoi', hint: 'Seller Center Ads dashboard, ROI' },
+]
+const WEEK_CHECKS: { key: LineKey; hint: string }[] = [
+  { key: 'grossRevenue', hint: 'Seller Center Ads dashboard, GMV Max "Gross revenue", Sun to Sat' },
+  { key: 'gmv', hint: 'Seller Center Shop analytics, "GMV", Sun to Sat' },
+  { key: 'gmvMaxSpend', hint: 'Seller Center Ads dashboard, GMV Max cost, Sun to Sat' },
 ]
 const laToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })
 
@@ -31,7 +37,7 @@ export function ScorecardManual() {
   const today = laToday()
   const weeks = weekRanges(today, 26).map(w => ({ k: w.key, l: `Week ${w.start} to ${w.end}` }))
   const months = monthRanges(addDays(today, -1)).map(m => ({ k: m.key, l: m.partial ? `${m.key} (month to date)` : m.key }))
-  const options = type === 'week' ? weeks : months.filter(m => type === 'month' || !m.l.includes('to date'))
+  const options = type === 'week' || type === 'week_check' ? weeks : months.filter(m => type === 'month' || !m.l.includes('to date'))
   useEffect(() => { try { setName(localStorage.getItem('rl-sc-name') || '') } catch {} }, [])
   useEffect(() => { setKey(options[0]?.k ?? '') }, [type]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -41,7 +47,7 @@ export function ScorecardManual() {
   useEffect(() => { load() }, [])
 
   async function save() {
-    const list = Object.entries(vals).filter(([, v]) => v.trim() !== '').map(([line, value]) => ({ period_type: type, period_key: key, line, value }))
+    const list = Object.entries(vals).filter(([, v]) => v.trim() !== '').map(([line, value]) => ({ period_type: type === 'week_check' ? 'month_check' : type, period_key: key, line, value }))
     if (!list.length) { setMsg({ ok: false, text: 'Enter at least one value. Leave a field blank for "no data"; blank is never saved as 0.' }); return }
     setBusy(true); setMsg(null)
     try { localStorage.setItem('rl-sc-name', name) } catch {}
@@ -75,11 +81,11 @@ export function ScorecardManual() {
       <div className="grid sm:grid-cols-3 gap-3">
         <label className="text-xs text-gray-500">Your name<input className={input} value={name} onChange={e => setName(e.target.value)} placeholder="Who is entering this" /></label>
         <label className="text-xs text-gray-500">Period type
-          <select className={input} value={type} onChange={e => setType(e.target.value as Mode)}><option value="week">Week (Sun to Sat)</option><option value="month">Month</option><option value="month_check">Monthly spot-check</option></select></label>
+          <select className={input} value={type} onChange={e => setType(e.target.value as Mode)}><option value="week">Week (Sun to Sat)</option><option value="month">Month</option><option value="month_check">Monthly spot-check</option><option value="week_check">Weekly Seller Center check (required before the Monday run)</option></select></label>
         <label className="text-xs text-gray-500">Period<select className={input} value={key} onChange={e => setKey(e.target.value)}>{options.map(o => <option key={o.k} value={o.k}>{o.l}</option>)}</select></label>
       </div>
       <div className="grid sm:grid-cols-2 gap-3">
-        {(type === 'month_check' ? CHECKS : [...COFUNDED.map(k => ({ key: k, hint: 'Seller Center Shop analytics, "Gross merchandise value (with TikTok co-funding)". Not in Euka, so this is the one line you enter.' })), ...HISTORY]).map(f => (
+        {(type === 'week_check' ? WEEK_CHECKS : type === 'month_check' ? CHECKS : [...COFUNDED.map(k => ({ key: k, hint: 'Seller Center Shop analytics, "Gross merchandise value (with TikTok co-funding)". Not in Euka, so this is the one line you enter.' })), ...HISTORY]).map(f => (
           <label key={f.key} className="text-xs text-gray-500">{LINE_BY_KEY[f.key].label}<span className="text-gray-300"> · {f.hint}</span>
             <input className={input} inputMode="decimal" value={vals[f.key] ?? ''} onChange={e => setVals(v => ({ ...v, [f.key]: e.target.value }))} placeholder="blank = no data" /></label>
         ))}

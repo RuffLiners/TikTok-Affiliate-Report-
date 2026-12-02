@@ -1,17 +1,14 @@
-// Monday run: pull on typed tools, build, audit twice (TypeScript rules + independent Python audit with range-level controls),
-// re-pull from source once if the audit fails (never hand-edit numbers), publish, then post to Slack.
+// Scorecard builder, called by weekly-run.ts (the only writer): pull on typed tools, build, audit twice (TypeScript rules +
+// independent Python audit with range-level controls), re-pull from source once if the audit fails (never hand-edit numbers).
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Euka } from './euka.js'
 import { buildControls, pullPeriods, pullScorecardRaw } from './pull.js'
-import { publish, readState, saveStore } from './publish.js'
+import { readState, saveStore } from './publish.js'
 import type { StoredPeriod, Wanted } from './plan.js'
 import type { ContestMonth } from './contests.js'
 import { DriftRow, RestatementResult, restatementCheck } from './drift.js'
-import { alert } from './notify.js'
-import { slack } from './slack.js'
-import { laToday } from './dates.js'
 import { addDays, auditScorecard, buildScorecard, Scorecard, LINES } from '../../tiktok-dashboard/src/lib/scorecard/index'
 
 const CACHE = process.env.PIPELINE_CACHE_DIR || join(process.cwd(), '.cache')
@@ -23,7 +20,7 @@ function pythonAudit(reportPath: string, controlsPath: string) {
   return { pass: r.status === 0 && /AUDIT: PASS/.test(out), out }
 }
 
-function summary(asOf: string, sc: Scorecard, py: string, warnings: string[], issues: Array<{ severity: string; text: string }>): string {
+export function summary(asOf: string, sc: Scorecard, py: string, warnings: string[], issues: Array<{ severity: string; text: string }>): string {
   const w = sc.weekly[0], m = sc.monthly[0]
   const L = (p: typeof w, k: string) => (p.lines as any)[k].value as number | null
   const warn = issues.filter(i => i.severity === 'warn').map(i => `• ${i.text}`)
@@ -73,34 +70,19 @@ function restatementLine(rs: RestatementResult): string {
   return `:warning: Restatement check: TikTok changed ${rs.drift.length} value(s) in ${rs.replaced.length} settled period(s); look-back widened to ${rs.stageReached}, ${rs.checked} period(s) re-pulled and updated. ${top}.${wide}`
 }
 
-async function main() {
-  const asOf = laToday(), dataThrough = addDays(asOf, -1)
-  // YEAR_START lets a backfill reach further back; by default the scorecard covers the current calendar year
+/** Pull, build and audit the scorecard as of asOf (Monday run date). Throws if both audits still fail after a full re-pull. */
+export async function buildScorecardRun(asOf: string) {
+  const dataThrough = addDays(asOf, -1)
   const yearStart = process.env.YEAR_START || `${asOf.slice(0, 4)}-01-01`
   const force = process.env.FORCE_REFRESH === '1'
   const state = await readState('usageRightsCreators', true).catch(() => ({ latest: null, snapshots: [] as Array<{ snap_date: string; value: number }>, periods: [] as StoredPeriod[], contestMonths: [] as ContestMonth[] }))
   console.log(`stored periods: ${state.periods.length}, stored contest months: ${state.contestMonths.length}, force refresh: ${force}`)
   let run = await once(asOf, dataThrough, yearStart, state.snapshots, state.periods, state.contestMonths, force)
   if (run.ts.failures.length > 0 || !run.py.pass) {
-    // Fix from source: drop every cached pull, ignore stored periods, and re-pull. Never edit a number.
-    console.error('Audit failed; re-pulling from source once.\n' + run.ts.failures.join('\n') + '\n' + run.py.out)
+    console.error('Scorecard audit failed; re-pulling from source once.\n' + run.ts.failures.join('\n') + '\n' + run.py.out)
     rmSync(join(CACHE, asOf), { recursive: true, force: true })
     run = await once(asOf, dataThrough, yearStart, state.snapshots, state.periods, state.contestMonths, true)
   }
-  if (run.ts.failures.length > 0 || !run.py.pass) {
-    await alert('FAILED', `Audit still failing after one re-pull from source.\n\`\`\`${[...run.ts.failures, run.py.out].join('\n').slice(0, 1800)}\`\`\``)
-    process.exit(1)
-  }
-  // Only audited pulls become permanent
-  const saved = await saveStore(run.toSave, run.contestMonthsFresh, run.rs.drift, asOf)
-  const report = { ...run.report, audit: { status: 'PASS', failures: [], warnings: run.ts.warnings.slice(0, 50), checks: ['typescript-rules', 'python-independent-audit'], gaps: run.gaps.slice(0, 50) } }
-  const res = await publish(report)
-  await slack(summary(asOf, run.sc, run.py.out, run.gaps, res.issues ?? run.sc.issues) + `\n${restatementLine(run.rs)}\nData: pulled ${run.pulledCount} period(s) from Euka, reused ${run.reusedCount} stored (${saved.final} newly final).`)
-  console.log('published', asOf, `${LINES.length} lines; pulled ${run.pulledCount}, reused ${run.reusedCount}`)
+  if (run.ts.failures.length > 0 || !run.py.pass) throw new Error(`scorecard audit still failing after one re-pull: ${[...run.ts.failures, run.py.out].join(' | ').slice(0, 800)}`)
+  return { ...run, restatement: restatementLine(run.rs), saveStore: () => saveStore(run.toSave, run.contestMonthsFresh, run.rs.drift, asOf) }
 }
-
-main().catch(async (err: Error) => {
-  console.error(err)
-  await alert('FAILED', `${String(err.message).slice(0, 1500)}`)
-  process.exit(1)
-})

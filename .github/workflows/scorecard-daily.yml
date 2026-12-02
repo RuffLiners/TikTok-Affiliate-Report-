@@ -1,4 +1,4 @@
-# Daily: snapshot usage-rights creators (no dated source in Euka), then check the Monday run did not drift or never run.
+# Daily: snapshot usage-rights creators (no dated source in Euka), then check the deployed page is not older than 8 days.
 name: Scorecard daily snapshot and watchdog
 on:
   schedule:
@@ -17,11 +17,12 @@ jobs:
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
       DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
       REPORT_PUBLISH_TOKEN: ${{ secrets.REPORT_PUBLISH_TOKEN }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      RESEND_FROM: ${{ vars.RESEND_FROM }}
+      ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      # The code lives on the production branch; cron only runs from the default branch, so this file is also kept on main.
       - uses: actions/checkout@v4
-        with:
-          ref: claude/friendly-gauss-AGnJ3
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
@@ -30,15 +31,8 @@ jobs:
         working-directory: pipeline
       - run: npm run watchdog
         working-directory: pipeline
-      - name: Email on failure
+      # snapshot.ts and watchdog.ts alert on Slack + email themselves; this covers a crash before they run
+      - name: Alert on failure
         if: failure() || cancelled()
-        uses: dawidd6/action-send-mail@v3
-        with:
-          server_address: ${{ secrets.SMTP_SERVER }}
-          server_port: ${{ secrets.SMTP_PORT }}
-          username: ${{ secrets.SMTP_USERNAME }}
-          password: ${{ secrets.SMTP_PASSWORD }}
-          subject: "Scorecard snapshot or watchdog FAILED"
-          to: brandon@ruffliners.com
-          from: Ruff Liners reports <${{ secrets.SMTP_USERNAME }}>
-          body: "The daily scorecard snapshot or drift watchdog failed. The Monday scorecard may be late or missing. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: ALERT_SUBJECT="Daily snapshot or watchdog FAILED" ALERT_BODY="The daily usage-rights snapshot or the page-freshness watchdog failed." npx tsx src/notify-cli.ts || true
+        working-directory: pipeline

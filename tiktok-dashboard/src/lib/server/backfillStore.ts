@@ -1,4 +1,3 @@
-import { revalidatePath } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase'
 import { loadManualEntries } from '@/lib/scorecardStore'
 import type { BackfillState, BackfillStore, Deps, LockRec } from '@/lib/scorecard/engine'
@@ -65,9 +64,8 @@ export function supabaseBackfillStore(): BackfillStore {
     async saveChatCache(c) {
       must(await sb.from('app_config').upsert({ key: CHAT_KEY, value: JSON.stringify(c), updated_at: new Date().toISOString() }, { onConflict: 'key' }), 'save Euka Chat counts')
     },
-    async publish(asOf, raw, scorecard, audit) {
-      must(await sb.from('scorecards').upsert({ as_of: asOf, raw, scorecard, audit: { ...audit, checks: ['typescript-rules', 'range-total-cross-check'] }, published_by: 'dashboard-backfill', created_at: new Date().toISOString() }, { onConflict: 'as_of' }), 'publish scorecard')
-      try { revalidatePath('/dashboard') } catch { /* outside a request (tests, scripts) */ }
+    async publish() {
+      throw new Error('Publishing from the dashboard is retired: the GitHub "Weekly report" workflow is the only writer')
     },
   }
 }

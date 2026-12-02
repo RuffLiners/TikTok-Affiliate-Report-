@@ -25,6 +25,12 @@ def lv(x):
     return x
 
 
+def tier_of(t):
+    """L1..L7 as 1..7. L0, blank or any value that is not L1..L7 (an unmatched handle) is L1, for every metric."""
+    t = (t or "").strip().upper()
+    return int(t[1]) if len(t) == 2 and t[0] == "L" and t[1] in "1234567" else 1
+
+
 def load_videos(path):
     rows = []
     for r in csv.DictReader(open(path, encoding="utf-8-sig")):
@@ -39,8 +45,7 @@ def load_videos(path):
                 r[n] = float(r.get(k) or 0)
             except ValueError:
                 r[n] = 0.0
-        t = (r.get("GMV Tier") or "").strip()
-        r["tier"] = 1 if t in ("", "L0") else int(t[1])   # population rule: no tier -> L1
+        r["tier"] = tier_of(r.get("GMV Tier"))
         rows.append(r)
     return rows
 
@@ -71,23 +76,29 @@ def main(inp_path, out):
     rows = load_videos(I["files"]["videos"])
     first, ctier, cg = {}, {}, {}
     byh = collections.defaultdict(list)
+    newest = {}
     for r in rows:
         h = r["h"]
         if h not in first or r["d"] < first[h]: first[h] = r["d"]
-        ctier[h] = r["tier"]; cg[h] = r["ggmv"]; byh[h].append(r)
+        # One level per creator, from their newest row, so a creator never lands in two levels
+        if h not in newest or r["d"] >= newest[h]: newest[h] = r["d"]; ctier[h] = r["tier"]; cg[h] = r["ggmv"]
+        byh[h].append(r)
     win = lambda a, b: [r for r in rows if a <= r["d"] <= b]
-    caps = []
 
-    def posting(a, b, levels, tag):
-        views, new, hs = [0] * 7, [0] * 7, set()
-        for r in win(a, b):
-            views[r["tier"] - 1] += int(r["views"]); hs.add(r["h"])
+    def posting(a, b):
+        """Per-level creators, posts, views and new creators from the video export, every row on the creator's one level.
+        tot is counted without levels, so a row that drops out of the level split shows up as a sum mismatch."""
+        W = win(a, b)
+        cr, vid, views, new = [set() for _ in range(7)], [0] * 7, [0] * 7, [0] * 7
+        for r in W:
+            t = ctier[r["h"]] - 1
+            cr[t].add(r["h"]); vid[t] += 1; views[t] += int(r["views"])
+        hs = {r["h"] for r in W}
         for h in hs:
             if a <= first[h] <= b: new[ctier[h] - 1] += 1
-        for i in range(7):
-            if new[i] > levels[i][0]:
-                caps.append((tag, f"L{i+1}", new[i], levels[i][0])); new[i] = levels[i][0]
-        return views, new
+        tot = {"creators": len(hs), "videos": len(W), "views": sum(int(r["views"]) for r in W),
+               "newCreators": sum(1 for h in hs if a <= first[h] <= b)}
+        return [len(s) for s in cr], vid, views, new, tot
 
     def ret(a, b, pa, pb):
         cur = {r["h"] for r in win(a, b)}; pr = {r["h"] for r in win(pa, pb)}
@@ -100,7 +111,7 @@ def main(inp_path, out):
 
     A, B = map(D, Wn["cur"]); PA, PB = map(D, Wn["prior"]); WA, WB = map(D, Wn["week"])
     Lc, Lp = lv(I["levels"]["cur"]), lv(I["levels"]["prior"])
-    v30, n30 = posting(A, B, Lc, "d30"); vp, npr = posting(PA, PB, Lp, "prior30")
+    c30l, vd30, v30, n30, t30 = posting(A, B); cpl, vdp, vp, npr, tpr = posting(PA, PB)
     c30, cpr, cwk = load_cw(I["files"]["cw_cur"]), load_cw(I["files"]["cw_prior"]), load_cw(I["files"]["cw_week"])
     orders, orders_p = int(sum(r["items"] for r in c30)), int(sum(r["items"] for r in cpr))
     ov, gm, rt = I["overview"], I["gmvmax"], I["retention"]
@@ -110,17 +121,17 @@ def main(inp_path, out):
            "shopGmv": r2(ov["shopGmv"]) if ok else 0, "shopGmvPct": round(ov["shopGmvPct"], 1) if ok else 0,
            "affiliateGmv": r2(ov["affiliateGmv"]), "affiliateGmvPct": round(ov["affiliateGmvPct"], 1),
            "orders": orders, "ordersPct": pct(orders, orders_p),
-           "videos": S(Lc, 1), "videosPct": pct(S(Lc, 1), S(Lp, 1)),
-           "views": sum(v30), "viewsPct": pct(sum(v30), sum(vp)),
-           "creators": S(Lc, 0), "creatorsPct": pct(S(Lc, 0), S(Lp, 0)),
-           "newCreators": sum(n30), "newCreatorsPct": pct(sum(n30), sum(npr)),
+           "videos": t30["videos"], "videosPct": pct(t30["videos"], tpr["videos"]),
+           "views": t30["views"], "viewsPct": pct(t30["views"], tpr["views"]),
+           "creators": t30["creators"], "creatorsPct": pct(t30["creators"], tpr["creators"]),
+           "newCreators": t30["newCreators"], "newCreatorsPct": pct(t30["newCreators"], tpr["newCreators"]),
            "retention": round(rt["cur"], 1), "retentionDelta": round(round(rt["cur"], 2) - round(rt["prior"], 2), 1),
            "gmvMax": {"spend": gm["spend"], "revenue": gm["revenue"], "roi": round(gm["revenue"] / gm["spend"], 2) if gm["spend"] else 0},
            "gmvMaxByAge": [], "msgs": S(Lc, 3), "msgsPct": pct(S(Lc, 3), S(Lp, 3)),
            "samples": S(Lc, 4), "samplesPct": pct(S(Lc, 4), S(Lp, 4)), "tiers": {}}
     for i in range(7):
         t, p = Lc[i], Lp[i]
-        d30["tiers"][f"l{i+1}"] = {"creators": t[0], "newCreators": n30[i], "videos": t[1], "views": v30[i], "gmv": r2(t[2]),
+        d30["tiers"][f"l{i+1}"] = {"creators": c30l[i], "newCreators": n30[i], "videos": vd30[i], "views": v30[i], "gmv": r2(t[2]),
                                    "msgs": t[3], "msgsPct": pct(t[3], p[3]), "samples": t[4], "samplesPct": pct(t[4], p[4])}
     # GMV Max by content age (publish date decoded from the TikTok video id)
     if I["files"].get("gmvmax_creatives") and gm["spend"]:
@@ -151,14 +162,16 @@ def main(inp_path, out):
             for n in range(1, 8): C[f"{p}{n}"] = []
         tot = collections.defaultdict(list); prev = first_prev
         for name, (a, b), l in zip(names, ranges, levels):
-            l = lv(l); vw, nw = posting(a, b, l, name)
-            C["gmv"].append(r2(S(l, 2))); C["views"].append(sum(vw)); C["vid"].append(S(l, 1)); C["ret"].append(ret(a, b, *prev)); prev = (a, b)
-            idx = {"crl": 0, "vl": 1, "gl": 2, "ml": 3, "sl": 4, "sal": 5}
+            l = lv(l); cw_, vd, vw, nw, t = posting(a, b)
+            C["gmv"].append(r2(S(l, 2))); C["views"].append(t["views"]); C["vid"].append(t["videos"]); C["ret"].append(ret(a, b, *prev)); prev = (a, b)
+            idx = {"gl": 2, "ml": 3, "sl": 4, "sal": 5}
+            per = {"crl": cw_, "vl": vd, "vwl": vw, "ncl": nw}
             for n in range(7):
                 for p in prefixes:
-                    C[f"{p}{n+1}"].append(nw[n] if p == "ncl" else vw[n] if p == "vwl" else (r2(l[n][2]) if p == "gl" else l[n][idx[p]]))
-            for k, i in [("creators", 0), ("videos", 1), ("msgs", 3), ("samples", 4), ("samples_approved", 5)]: tot[k].append(S(l, i))
-            tot["new_creators"].append(sum(nw))
+                    C[f"{p}{n+1}"].append(per[p][n] if p in per else (r2(l[n][2]) if p == "gl" else l[n][idx[p]]))
+            # Totals counted without levels (posting) or as the Euka level totals (GMV, outreach, samples)
+            tot["creators"].append(t["creators"]); tot["videos"].append(t["videos"]); tot["new_creators"].append(t["newCreators"])
+            for k, i in [("msgs", 3), ("samples", 4), ("samples_approved", 5)]: tot[k].append(S(l, i))
         return C, tot
     ws = [D(s) for s in Wn["week_starts"]]
     wr = [(a, a + dt.timedelta(days=6)) for a in ws]
@@ -174,7 +187,11 @@ def main(inp_path, out):
 
     CI = I.get("creator_info", {})
     flw = lambda h: CI.get(h, {}).get("flw", 0)
-    eng = lambda h: CI.get(h, {}).get("eng")
+    def eng(h):
+        """Engagement % of the creator's posts in the 30 days: (likes + comments) / views. From the export, always present."""
+        s = [r for r in byh[h] if A <= r["d"] <= B]
+        v = sum(r["views"] for r in s)
+        return round((sum(r["likes"] for r in s) + sum(r["cmt"] for r in s)) / v * 100, 2) if v else None
     ggmv = lambda h: r2(CI[h]["ggmv"]) if CI.get(h, {}).get("ggmv") is not None else r2(cg.get(h, 0))
     def agg(c):
         o = collections.defaultdict(lambda: [0.0, 0.0])
@@ -194,7 +211,7 @@ def main(inp_path, out):
         x = lifev.get(r["Video ID"], {})
         return {"h": r["h"], "ggmv": ggmv(r["h"]), "prod": short(r["Product"]), "gmv": r2(r["gmv"]), "views": int(x.get("views", 0)),
                 "ord": int(r["items"]), "aov": aov(r["gmv"], r["items"]), "likes": int(x.get("likes", 0)), "cmt": int(x.get("cmt", 0)),
-                "clicks": None, "date": fdate(x["d"]) if x.get("d") else ""}
+                "date": fdate(x["d"]) if x.get("d") else ""}
     def wrow(h):
         n, vw_, _ = stats(h, WA, WB); gg, o = gw.get(h, [0, 0])
         return {"h": h, "ggmv": ggmv(h), "gmv": r2(gg), "views": vw_, "vid": n, "ord": int(o), "aov": aov(gg, o)}
@@ -202,7 +219,8 @@ def main(inp_path, out):
     for h, (gg, o) in sorted(g30.items(), key=lambda x: -x[1][0])[:15]:
         n, vw_, vm = stats(h, A, B); n7 = stats(h, WA, WB)[0]
         T["topCreators"].append({"h": h, "flw": flw(h), "sgmv": r2(gg), "ggmv": ggmv(h), "views": vw_, "v30": n, "vmgmv": vm,
-                                 "vlife": len(byh[h]), "v7": n7, "ord": int(o), "aov": aov(gg, o), "eng": eng(h), "active": n > 0})
+                                 "vlife": len(byh[h]), "v7": n7, "ord": int(o), "aov": aov(gg, o), "eng": eng(h),
+                                 "active": n > 0 or gg > 0})   # active = posted or had GMV in the 30 days
     T["topVideos"] = [vrow(r) for r in sorted(c30, key=lambda r: -r["gmv"])[:15]]
     cnt = collections.Counter(r["h"] for r in win(A, B))
     T["activeCreators"] = []
@@ -223,8 +241,8 @@ def main(inp_path, out):
     ctrl = {"window_start": Wn["cur"][0],
             "d30": {k: d30[k] for k in ["gmv", "shopGmv", "affiliateGmv", "orders", "videos", "views", "creators", "newCreators",
                                          "msgs", "samples", "shopGmvPct", "affiliateGmvPct", "retention"]},
-            "d30_prior": {"gmv": r2(S(Lp, 2)), "orders": orders_p, "videos": S(Lp, 1), "views": sum(vp), "creators": S(Lp, 0),
-                          "newCreators": sum(npr), "msgs": S(Lp, 3), "samples": S(Lp, 4)},
+            "d30_prior": {"gmv": r2(S(Lp, 2)), "orders": orders_p, "videos": tpr["videos"], "views": tpr["views"], "creators": tpr["creators"],
+                          "newCreators": tpr["newCreators"], "msgs": S(Lp, 3), "samples": S(Lp, 4)},
             "tier_prior": {f"l{i+1}": {"msgs": Lp[i][3], "samples": Lp[i][4]} for i in range(7)},
             "retention_current": round(rt["cur"], 2), "retention_prior": round(rt["prior"], 2),
             "shop_gmv_guardrail": g,
@@ -237,7 +255,6 @@ def main(inp_path, out):
             "agents": {"outreach_in_window": 0, "crm_in_window": 0}, "derived_numbers": []}
     json.dump(ctrl, open(f"{out}/controls.json", "w"), indent=1)
     need = sorted({x["h"] for t in T.values() for x in t} - set(CI))
-    print("capped newCreators (level had fewer dashboard creators):", caps or "none")
     print("handles missing creator_info (search_creators filters.handles):", need or "none")
     print("d30:", {k: v for k, v in d30.items() if k not in ("tiers", "gmvMaxByAge")})
 

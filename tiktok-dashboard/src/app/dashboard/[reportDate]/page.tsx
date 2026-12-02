@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { supabaseAdmin } from '@/lib/supabase'
 import { WeeklyReport } from '@/lib/types'
+import { asWeeklyReport, loadBuild } from '@/lib/server/committedData'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { KpiCard } from '@/components/KpiCard'
 import { D30Content } from '@/components/D30Content'
@@ -115,14 +116,15 @@ function MonthlyTargetRow({ label, mtd, target, projected, fmt = 'number', trend
 export default async function ReportPage({ params }: Props) {
   const { reportDate } = await params
 
-  const { data, error } = await supabase
-    .from('weekly_reports')
-    .select('*')
-    .eq('report_date', reportDate)
-    .single()
-
-  if (error || !data) notFound()
-  const report = data as WeeklyReport
+  // Committed (gated) build first; Supabase only for reports from before the workflow published
+  const build = loadBuild(reportDate)
+  let report: WeeklyReport
+  if (build) report = asWeeklyReport(build)
+  else {
+    const { data, error } = await supabase.from('weekly_reports').select('*').eq('report_date', reportDate).single()
+    if (error || !data) notFound()
+    report = data as WeeklyReport
+  }
   const d = report.d30
   const gmvMaxSafe = d.gmvMax ?? { spend: 0, revenue: 0, roi: 0 }
 

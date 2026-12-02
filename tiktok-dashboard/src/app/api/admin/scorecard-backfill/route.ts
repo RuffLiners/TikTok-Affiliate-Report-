@@ -1,3 +1,4 @@
+import { retired } from '@/lib/server/retired'
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyToken } from '@/lib/auth'
 import { cancelRun, checkStall, resumeRun, runStep, startRun, DEFAULT_YEAR_START, STALL_MS } from '@/lib/scorecard/engine'
@@ -33,31 +34,6 @@ export async function GET(req: NextRequest) {
  *   resume  continue a run that failed, was cancelled, or stalled.
  *   cancel  stop the current run. Stored periods are kept.
  */
-export async function POST(req: NextRequest) {
-  if (!(await admin(req))) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
-  const body = await req.json().catch(() => ({} as any))
-  const action = String(body?.action ?? '')
-  try {
-    const d = backfillDeps()
-    if (action === 'start' || action === 'proof') {
-      const ys = String(body?.year_start ?? DEFAULT_YEAR_START)
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(ys) || Number.isNaN(Date.parse(ys)) || ys < '2025-10-01' || ys > new Date().toISOString().slice(0, 10)) {
-        return NextResponse.json({ ok: false, error: 'year_start must be a date (YYYY-MM-DD) from 2025-10-01 to today', ...meta() }, { status: 400 })
-      }
-      const r = await startRun(d, { yearStart: ys, forceRefresh: body?.force_refresh === true, mode: action === 'proof' ? 'proof' : 'full' })
-      return NextResponse.json(r.ok ? { ok: true, state: r.state, ...meta() } : { ok: false, error: r.message, state: r.state, ...meta() }, { status: r.ok ? 200 : 409 })
-    }
-    if (action === 'resume') {
-      const r = await resumeRun(d)
-      return NextResponse.json(r.ok ? { ok: true, state: r.state, ...meta() } : { ok: false, error: r.message, state: r.state, ...meta() }, { status: r.ok ? 200 : 409 })
-    }
-    if (action === 'cancel') return NextResponse.json({ ok: true, state: await cancelRun(d), ...meta() })
-    if (action === 'step') {
-      const runId = String(body?.run_id ?? '')
-      const max = Number(body?.max_periods)
-      const r = await runStep(d, { runId, ...(Number.isInteger(max) && max > 0 ? { maxPeriods: max } : {}) })
-      return NextResponse.json(r.ok ? { ok: true, state: r.state, ...meta() } : { ok: false, error: r.message, reason: r.reason, state: r.state, ...meta() }, { status: r.ok ? 200 : 409 })
-    }
-    return NextResponse.json({ ok: false, error: 'action must be start, proof, step, resume or cancel', ...meta() }, { status: 400 })
-  } catch (e) { return fail(e) }
+export async function POST() {
+  return retired('Dashboard scorecard backfill')
 }

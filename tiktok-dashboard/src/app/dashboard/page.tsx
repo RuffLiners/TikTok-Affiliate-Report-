@@ -5,6 +5,8 @@ import { supabaseAdmin } from '@/lib/supabase'
 import LiveDashboard from '@/components/LiveDashboard'
 import { WeeklyReport } from '@/lib/types'
 import { loadLatestScorecard } from '@/lib/scorecardStore'
+import { asWeeklyReport, loadBuildStatus, loadLatestBuild } from '@/lib/server/committedData'
+import StaleBanner from '@/components/StaleBanner'
 
 export const revalidate = 0
 
@@ -12,11 +14,24 @@ export default async function DashboardPage() {
   const cookieStore = await cookies()
   const isViewOnly = !!cookieStore.get('rl-view') && !cookieStore.get('rl-auth')
 
-  const [{ data: liveConfig }, { data: goalsConfig }] = await Promise.all([
-    supabaseAdmin().from('app_config').select('value').eq('key', 'live_report').maybeSingle(),
-    supabaseAdmin().from('app_config').select('value').eq('key', 'goals').single()
-  ])
+  const { data: goalsConfig } = await supabaseAdmin().from('app_config').select('value').eq('key', 'goals').single()
   const goals = goalsConfig ? (() => { try { return JSON.parse(goalsConfig.value) } catch { return null } })() : null
+  // The committed build (GitHub workflow, gated) is the only source once it exists. Supabase is read only before the first one.
+  const build = loadLatestBuild()
+  const buildStatus = loadBuildStatus()
+  const legacy = build ? null : await loadLegacy()
+  const latestReport = build ? asWeeklyReport(build) : legacy?.latestReport
+  const needsReview: string[] = build ? [] : ((latestReport?.d30 as any)?.needsReview ?? []) as string[]
+  const scorecardLoaded = build
+    ? { scorecard: build.scorecard, publishedAt: build.publishedAt, liveAudit: { status: 'PASS' as const }, }
+    : await loadLatestScorecard().catch(() => null)
+  const scorecardHealthNow = !build && scorecardLoaded ? await buildScorecardAudit().then(a => a.health).catch(() => null) : null
+  return renderPage(isViewOnly, goals, latestReport, needsReview, scorecardLoaded, scorecardHealthNow, buildStatus)
+}
+
+/** Before the first committed build: the old Supabase snapshot (shown under the stale banner). */
+async function loadLegacy() {
+  const { data: liveConfig } = await supabaseAdmin().from('app_config').select('value').eq('key', 'live_report').maybeSingle()
   const liveSnapshot = liveConfig ? (() => { try { return JSON.parse(liveConfig.value) as WeeklyReport } catch { return undefined } })() : undefined
 
   // The live snapshot is only rewritten by runs that pass the review gate, so a saved report that
@@ -30,11 +45,10 @@ export default async function DashboardPage() {
   const latestReport = useSaved
     ? ({ ...newestWeekly, analysis: { d30: newestWeekly!.analysis?.d30 || newestWeekly!.analysis?.performance || '' } } as unknown as WeeklyReport)
     : liveSnapshot
-  const needsReview: string[] = ((latestReport?.d30 as any)?.needsReview ?? []) as string[]
-  const scorecardLoaded = await loadLatestScorecard().catch(() => null)
-  // Store and run health (missing periods, old definitions, a stalled run). Never blocks the page.
-  const scorecardHealthNow = scorecardLoaded ? await buildScorecardAudit().then(a => a.health).catch(() => null) : null
+  return { latestReport }
+}
 
+function renderPage(isViewOnly: boolean, goals: any, latestReport: WeeklyReport | undefined, needsReview: string[], scorecardLoaded: any, scorecardHealthNow: any, buildStatus: ReturnType<typeof loadBuildStatus>) {
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="bg-white border-b border-gray-100 px-6 py-4">
@@ -67,9 +81,6 @@ export default async function DashboardPage() {
                 <Link href="/admin?tab=manage" className="text-xs text-gray-500 px-3 py-1.5 rounded-full font-medium hover:bg-gray-100 transition-colors border border-gray-200">
                   Manage
                 </Link>
-                <Link href="/admin" className="text-xs bg-gray-900 text-white px-3 py-1.5 rounded-full font-medium hover:bg-gray-700 transition-colors">
-                  + New Report
-                </Link>
               </>
             )}
             <a href="/api/auth/logout" className="text-xs text-gray-400 hover:text-gray-600 transition-colors">
@@ -80,6 +91,7 @@ export default async function DashboardPage() {
       </header>
 
       <main className="max-w-screen-2xl mx-auto px-6 lg:px-10 py-8">
+        <StaleBanner status={buildStatus} />
         {needsReview.length > 0 && (
           <div className="mb-6 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
             <p className="text-sm font-semibold text-amber-800">Showing {latestReport?.label ?? 'the latest report'}: flagged NEEDS REVIEW, not yet confirmed</p>

@@ -160,7 +160,7 @@ def main(rp, cp):
             if x["ord"] and not close(x["aov"], x[g] / x["ord"], 0.02):
                 fail(f"tables.{name} {x['h']} aov {x['aov']} != gmv/orders {round(x[g] / x['ord'], 2)}")
     for x in T["topCreators"]:
-        if x["active"] != (x["v30"] > 0):
+        if x["active"] != (x["v30"] > 0 or x["sgmv"] > 0):
             fail(f"topCreators {x['h']} active flag wrong")
         if x["vmgmv"] > x["v30"]:
             fail(f"topCreators {x['h']} vmgmv > v30")

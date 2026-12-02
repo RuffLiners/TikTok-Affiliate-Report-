@@ -38,11 +38,14 @@ function LabelCol({ def }: { def: LineDef }) {
   return <td className={`${td} text-gray-700 sticky left-0 bg-white`}><span className="text-gray-300 mr-2 tabular-nums">{def.n}</span>{def.label}</td>
 }
 
+/** Contest affiliates is a monthly count: weekly and all-time views leave it out. */
+const NOT_MONTHLY_ONLY = LINES.filter(l => l.key !== 'contestAffiliates')
+
 function AllTime({ sc }: { sc: Scorecard }) {
   const p = sc.allTime
   return (
     <table className="w-full"><thead><tr><th className={th}>Line</th><th className={th}>All time since launch (Oct 2025 to {sc.dataThrough})</th></tr></thead>
-      <tbody>{LINES.map(def => (
+      <tbody>{NOT_MONTHLY_ONLY.map(def => (
         <tr key={def.key} className="border-t border-gray-50"><LabelCol def={def} />
           <td className={td}><CellView def={def} cell={p.lines[def.key]} />{p.lines[def.key].note && p.lines[def.key].value != null && <span className="ml-2 text-[10px] text-gray-400">{p.lines[def.key].note}</span>}
             {def.key === 'gmvMaxRoi' && <RoiSub v={p.roiVsShopGmv} />}</td></tr>))}</tbody></table>
@@ -56,7 +59,7 @@ function Weekly({ sc, all }: { sc: Scorecard; all: boolean }) {
       <th className={`${th} sticky left-0 bg-white`}>Line</th>
       <th className={th}>% change vs prior week</th><th className={th}>Week of {w[0].start}</th>
       {w.slice(1).map((x: WeekPeriod) => <th key={x.key} className={th}>{x.start.slice(5)}</th>)}
-    </tr></thead><tbody>{LINES.map(def => (
+    </tr></thead><tbody>{NOT_MONTHLY_ONLY.map(def => (
       <tr key={def.key} className="border-t border-gray-50"><LabelCol def={def} />
         <td className={td}><Pct v={w[0].changes[def.key]} /></td>
         <td className={`${td} bg-gray-50/50`}><CellView def={def} cell={w[0].lines[def.key]} />{def.key === 'gmvMaxRoi' && <RoiSub v={w[0].roiVsShopGmv} />}</td>

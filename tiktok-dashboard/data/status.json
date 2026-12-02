@@ -1,0 +1,6 @@
+{
+ "state": "stale",
+ "lastGood": null,
+ "staleSince": "never",
+ "reason": "no build has passed the validation gate yet"
+}

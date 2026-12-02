@@ -1,3 +1,4 @@
+import { retired } from '@/lib/server/retired'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { timingSafeEqual } from 'node:crypto'
@@ -46,7 +47,12 @@ export async function GET(req: NextRequest) {
     const { data } = await supabase.from('scorecard_contest_months').select('month, creator_ids, final').limit(200)
     contestMonths = data ?? []
   }
-  return NextResponse.json({ latest: latest ?? null, snapshots, periods, contestMonths })
+  let manual: unknown = []
+  if (req.nextUrl.searchParams.get('manual')) {
+    const { data } = await supabase.from('scorecard_manual').select('period_type, period_key, line, value').eq('period_type', 'month_check').limit(2000)
+    manual = (data ?? []).map(r => ({ ...r, value: Number(r.value) }))
+  }
+  return NextResponse.json({ latest: latest ?? null, snapshots, periods, contestMonths, manual })
 }
 
 /**
@@ -104,44 +110,6 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ ok: true, saved: rows.length, final: rows.filter(r => r.final).length, contestMonths: cmOk.length, drift: drift.length })
   }
-  // Weekly report only (GitHub "Weekly report" workflow): no scorecard, never touches the scorecards table.
-  // saveReportCore re-runs validateGeneratedReport, the review flags and reconciliation, so the sender is not trusted.
-  if (report?.reportOnly === true) {
-    if (report?.audit?.status !== 'PASS') {
-      return NextResponse.json({ error: `Rejected: audit.status is "${report?.audit?.status ?? 'missing'}", must be PASS`, failures: report?.audit?.failures ?? [] }, { status: 422 })
-    }
-    const { reportOnly: _ro, audit: _audit, ...body } = report
-    return saveReportCore(body, 'scheduled-publish')
-  }
-  if (report?.audit?.status !== 'PASS') {
-    return NextResponse.json({ error: `Rejected: audit.status is "${report?.audit?.status ?? 'missing'}", must be PASS`, failures: report?.audit?.failures ?? [] }, { status: 422 })
-  }
-  const asOf: string | undefined = report?.meta?.reportDate
-  const raw: ScorecardRaw | undefined = report?.scorecardRaw
-  if (!asOf || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return NextResponse.json({ error: 'meta.reportDate (YYYY-MM-DD) is required' }, { status: 400 })
-  if (!raw || raw.asOf !== asOf) return NextResponse.json({ error: 'scorecardRaw is required and its asOf must equal meta.reportDate' }, { status: 400 })
-
-  // Rebuild from the raw pulls plus the manual Seller Center entries on file, and re-audit.
-  // The server never trusts the sender's own audit or numbers.
-  const manual = await loadManualEntries().catch(() => [])
-  const rebuilt: Scorecard = buildScorecard(raw, manual)
-  const audit = auditScorecard(rebuilt)
-  if (audit.status !== 'PASS') return NextResponse.json({ error: 'Rejected: scorecard failed the server-side audit', failures: audit.failures }, { status: 422 })
-
-  const supabase = supabaseAdmin()
-  const { error } = await supabase.from('scorecards').upsert({
-    as_of: asOf, raw, scorecard: rebuilt,
-    audit: { status: audit.status, failures: audit.failures, warnings: audit.warnings, sender: report.audit },
-    published_by: 'token',
-  }, { onConflict: 'as_of' })
-  if (error) return NextResponse.json({ error: 'Database save failed: ' + error.message }, { status: 500 })
-
-  // Optional legacy sections go through the identical gate the pasted-report route uses
-  let legacy: unknown = 'not included'
-  if (report.d30 && report.weeklyCharts && report.monthlyCharts && report.tables) {
-    const res = await saveReportCore(report, 'scheduled-publish')
-    legacy = { status: res.status, body: await res.json().catch(() => null) }
-  }
-  revalidatePath('/dashboard')
-  return NextResponse.json({ ok: true, asOf, issues: rebuilt.issues, legacy })
+  // Report and scorecard publishing through this route is retired: the workflow commits tiktok-dashboard/data/ instead.
+  return retired('Publishing a report or scorecard through /api/publish-report')
 }

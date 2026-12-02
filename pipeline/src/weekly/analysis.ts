@@ -28,7 +28,7 @@ Rules (non-negotiable):
 - If no L6/L7 target is given, say so instead of inventing one. A quarterly goal not given is an assumption; label it as one.
 - Name creators by handle, levels as L1 to L7, amounts in dollars.
 - Plain text only: no markdown, no bullet characters, no headings. Never use the em dash character; use a comma, a colon or a period instead.
-- Data limits to disclose when they matter: product clicks are not available; video counts come from the dashboard and views/new creators from the video export, which can differ by a few percent; levels are current levels applied to past periods; GMV Max revenue and affiliate GMV overlap and are never added.`
+- Data limits to disclose when they matter: product clicks are not available; creators, posts, views and new creators per level come from the video export (photo posts included, each creator on one level, no level counted as L1), while GMV, outreach and samples per level come from Euka's level breakdown; levels are current levels applied to past periods; GMV Max revenue and affiliate GMV overlap and are never added.`
 
 const SCHEMA = {
   type: 'object',

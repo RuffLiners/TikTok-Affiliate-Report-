@@ -1,14 +1,11 @@
-// Weekly report, Monday GitHub run (npm run weekly-report). Code does every number; Claude writes only the prose.
+// Weekly report builder, called by weekly-run.ts (the only writer). Code does every number; Claude writes only the prose.
 // Steps (SKILL.md Phases 1 to 6): windows, pulls, agents, build (build_report.py), re-engagement, analysis, audit
-// (audit_report.py), publish on PASS only. Each step is cached to .cache/<reportDate>/<step>.json so a failed run
+// (audit_report.py). Publishing is weekly-run.ts's job, after the validation gate. Each step is cached to .cache/<reportDate>/<step>.json so a failed run
 // resumes, and retried 3 times (60 s wait on HTTP 429). Never edits a number to pass the audit.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { BRAND_ID, Euka } from './euka.js'
-import { publishReport, readState } from './publish.js'
-import { slack } from './slack.js'
-import { laToday } from './dates.js'
 import { computeWindows, validateReportDate, laDate, Windows } from './weekly/windows.js'
 import { checkColumns, REQUIRED_COLUMNS } from './weekly/csv.js'
 import { agentRow, enrich, inWindow, UNENRICHED, Enrichment } from './weekly/agents.js'
@@ -168,6 +165,7 @@ async function pullAll(w: Windows) {
     },
     retention: { cur: rc * 100, prior: rp * 100 },
     gmvmax: { spend: r2(spend), revenue: r2(revenue) },
+    sources: { activeCreators: ov.activeCreators == null ? null : Number(ov.activeCreators), samplesShipped: ov.samplesShippedTotal == null ? null : Number(ov.samplesShippedTotal), messagesSent: ov.messagesSent == null ? null : Number(ov.messagesSent) },
     warnings: months.map((o, i) => (shopOk(o) ? '' : `shop GMV for ${w.months[i][0]} withheld by the guardrail (${o?.shopGmvError ?? 'filtered'}), shown as 0`)).filter(Boolean),
   }
 }
@@ -320,47 +318,28 @@ async function produce(w: Windows) {
   const notes = [
     ...pulls.warnings,
     ...(ci.missing.length ? [`creators Euka could not find (followers 0, engagement null): ${ci.missing.join(', ')}`] : []),
-    ...(/capped newCreators[^\n]*none/.test(b.log) ? [] : [`newCreators capped at the level's dashboard creator count: ${(/capped newCreators[^\n]*/.exec(b.log) ?? [''])[0].replace(/^[^:]*:\s*/, '')}`]),
     ...((/GMV Max: [^\n]*/.exec(b.log) ?? []).map(x => x)),
     ...ag.gaps.map(g => `agent not enriched: ${g}`),
     ...(an.reprompted ? ['analysis was re-prompted once to remove untraced dollar figures or em dashes'] : []),
   ]
-  return { report, controls, notes, audit: audit(report, controls) }
+  return { report, controls, notes, audit: audit(report, controls), sources: pulls.sources, files: pulls.files, agentCount: ag.rows.length }
 }
 
-async function scorecardCheck(today: string, waitMinutes: number): Promise<'OK' | 'NOT PUBLISHED TODAY'> {
-  const deadline = Date.now() + waitMinutes * 60_000
-  for (;;) {
-    const st = await readState().catch(e => { console.warn('scorecard state read failed:', (e as Error).message); return null })
-    if (st?.latest?.as_of === today) return 'OK'
-    if (Date.now() >= deadline) return 'NOT PUBLISHED TODAY'
-    console.log(`scorecard for ${today} not published yet (latest ${st?.latest?.as_of ?? 'none'}); waiting 2 minutes`)
-    await sleep(120_000)
-  }
-}
+export type ReportRun = Awaited<ReturnType<typeof produce>> & { windows: Windows }
 
-async function main() {
-  const today = laToday()
-  const reportDate = (process.env.REPORT_DATE || '').trim() || today
-  const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null
-  const dash = (process.env.DASHBOARD_URL || '').replace(/\/$/, '')
-  setProgress({ reportDate, runUrl, dashboardUrl: dash ? `${dash}/dashboard/${reportDate}` : null, currentStep: 'windows' })
+/** Build and audit the weekly report for reportDate. Throws if the audit still fails after one re-pull. */
+export async function buildWeeklyReport(reportDate: string, today: string, onStep: (s: string) => void = () => {}): Promise<ReportRun> {
   validateReportDate(reportDate, today)
   const w = computeWindows(reportDate)
   DIR = join(ROOT, reportDate)
   mkdirSync(DIR, { recursive: true }); writeFileSync(join(DIR, 'windows.json'), JSON.stringify(w, null, 1))
-  setProgress({ weekWindow: `${w.week[0]}..${w.week[1]}`, d30Window: `${w.cur[0]}..${w.cur[1]}` })
-
-  setProgress({ currentStep: 'scorecard check' })
-  // Checks once by default (the Monday run is at 7 AM Central, before the scorecard); SCORECARD_WAIT_MINUTES can add a wait
-  const scorecard = await scorecardCheck(today, Number(process.env.SCORECARD_WAIT_MINUTES ?? 0))
-  setProgress({ scorecard })
-
-  setProgress({ currentStep: 'euka connect' })
+  setProgress({ reportDate, weekWindow: `${w.week[0]}..${w.week[1]}`, d30Window: `${w.cur[0]}..${w.cur[1]}` })
+  onStep('euka connect')
   E = await Euka.connect().catch((e: Error) => {
-    throw new Error(/401|invalid_token|authorization/i.test(e.message) ? `Euka rejected EUKA_BEARER_TOKEN (expired or not a long-lived token): ${e.message}` : e.message)
+    throw new Error(/401|invalid_token|authorization/i.test(e.message) ? `Euka rejected EUKA_BEARER_TOKEN (missing, expired or not a long-lived token): ${e.message}` : e.message)
   })
   try {
+    onStep('report pulls')
     let run = await produce(w)
     if (!run.audit.pass) {
       console.error('Audit FAIL; re-pulling the failing source once:\n' + run.audit.failures.join('\n'))
@@ -368,25 +347,7 @@ async function main() {
       dropCache(s => preds.some(p => p(s)) || s === 'analysis' || s === 'creator_info')
       run = await produce(w)
     }
-    setProgress({ audit: run.audit.pass ? 'PASS' : 'FAIL', auditFailures: run.audit.failures, warnings: [...run.audit.warnings, ...run.notes] })
-    if (!run.audit.pass) { setProgress({ currentStep: 'audit' }); throw new Error(`audit still FAIL after one re-pull: ${run.audit.failures.slice(0, 5).join('; ')}`) }
-
-    setProgress({ currentStep: 'publish' })
-    const res = await publishReport({ ...run.report, reportOnly: true, audit: { status: 'PASS', failures: [], warnings: run.audit.warnings } })
-    const flags: string[] = Array.isArray(res?.needsReview) ? res.needsReview : []
-    const outcome = flags.length ? 'PUBLISHED WITH REVIEW FLAGS' : 'PUBLISHED'
-    setProgress({ reviewFlags: flags, outcome, finished: true, currentStep: 'notify' })
-    if (process.env.SLACK_REPORT_POSTS === '1') {
-      await slack(`:bar_chart: Weekly TikTok report ${outcome.toLowerCase()} for ${reportDate}: creator-video GMV $${run.report.d30.gmv.toLocaleString('en-US')} (${w.cur[0]} to ${w.cur[1]}). ${dash}/dashboard/${reportDate}`)
-    }
+    if (!run.audit.pass) throw new Error(`report audit still FAIL after one re-pull: ${run.audit.failures.slice(0, 5).join('; ')}`)
+    return { ...run, windows: w }
   } finally { await E.close().catch(() => {}) }
 }
-
-main().catch((err: Error) => {
-  console.error(err)
-  setProgress({ outcome: 'FAILED', finished: true, failedStep: progress.currentStep ?? 'unknown', error: String(err?.message ?? err).slice(0, 800) })
-}).finally(() => {
-  const s: Status = finalStatus(progress, { reportDate: progress.reportDate, dashboardUrl: process.env.DASHBOARD_URL, runUrl: progress.runUrl ?? undefined })
-  writeOutputs(s, '') // the workflow's always() status step writes the email outputs from the progress file
-  if (s.outcome === 'FAILED') process.exitCode = 1
-})

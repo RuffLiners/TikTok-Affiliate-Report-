@@ -1,3 +1,4 @@
+import { retired } from '@/lib/server/retired'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase'
@@ -19,115 +20,10 @@ function buildWindows(today: Date) {
 }
 
 // POST — accept assembled d30 JSON (same schema as weekly report), merge into report
-export async function POST(req: NextRequest) {
-  const token = req.cookies.get('rl-auth')?.value
-  if (!token) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
-
-  let body: any
-  try { body = await req.json() } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }) }
-
-  const { phaseData, reportDate, agentsOnly } = body
-
-  let supabase: ReturnType<typeof supabaseAdmin>
-  try { supabase = supabaseAdmin() } catch (e: any) {
-    return NextResponse.json({ error: `DB config error: ${e?.message}` }, { status: 503 })
-  }
-
-  // Agents-only save: merge into existing live_report
-  if (agentsOnly) {
-    if (!Array.isArray(phaseData)) return NextResponse.json({ error: 'Expected JSON array for agents' }, { status: 400 })
-    const { data: existing } = await supabase.from('app_config').select('value').eq('key', 'live_report').maybeSingle()
-    const current = existing ? (() => { try { return JSON.parse(existing.value) } catch { return {} } })() : {}
-    const merged = { ...current, agents: phaseData }
-    const { error } = await supabase.from('app_config').upsert({ key: 'live_report', value: JSON.stringify(merged) }, { onConflict: 'key' })
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-    revalidatePath('/dashboard')
-    return NextResponse.json({ ok: true, agentCount: phaseData.length })
-  }
-
-  // Support both old A1-based format and new direct d30 format
-  const isOldFormat = phaseData?.A1 !== undefined
-  const isNewFormat = phaseData?.d30 !== undefined
-
-  if (!isOldFormat && !isNewFormat) {
-    return NextResponse.json({ error: 'Missing d30 data. Make sure you pasted the full JSON response.' }, { status: 400 })
-  }
-
-  const today = reportDate ? new Date(reportDate + 'T12:00:00') : new Date()
-  const w = buildWindows(today)
-
-  let d30: any, tables: any, agents: any[]
-
-  if (isNewFormat) {
-    // New format: Claude outputs assembled d30 directly (same as weekly report)
-    // Merge gmvMaxByLevel into tier objects if present at top level
-    const byLevel = phaseData.d30?.gmvMaxByLevel
-    const mergeTier = (tier: any, key: string) =>
-      byLevel?.[key]?.spend > 0 ? { ...tier, gmvMaxSpend: byLevel[key].spend, gmvMaxRoi: byLevel[key].roi } : tier
-    const LVLS = ['l1','l2','l3','l4','l5','l6','l7']
-    d30 = {
-      ...phaseData.d30,
-      gmvMaxByAge: (Array.isArray(phaseData.d30?.gmvMaxByAge) && phaseData.d30.gmvMaxByAge.length > 0)
-        ? phaseData.d30.gmvMaxByAge
-        : undefined,
-      tiers: phaseData.d30?.tiers
-        ? Object.fromEntries(LVLS.map(k => [k, mergeTier(phaseData.d30.tiers[k] ?? {}, k)]))
-        : phaseData.d30?.tiers,
-    }
-    tables = phaseData.tables || { topCreators: [], topVideos: [], activeCreators: [] }
-    agents = Array.isArray(phaseData.agents) ? phaseData.agents : []
-  } else {
-    // Legacy A1-A6 format
-    const a1 = phaseData.A1 || {}, a2 = phaseData.A2 || {}
-    const a3 = phaseData.A3 || {}
-    const a4 = phaseData.A4 || { total: {} }
-    const a5 = phaseData.A5 || { total: {} }
-    const a6 = phaseData.A6 || {}
-    const pct = (c: number, p: number) => p ? Math.round(((c - p) / p) * 100) : 0
-    const delta = (c: number, p: number) => Math.round((c - p) * 10) / 10
-    const LVLS2 = ['l1','l2','l3','l4','l5','l6','l7']
-    d30 = {
-      gmv: a1.gmv||0, gmvPct: pct(a1.gmv||0, a2.gmv||0),
-      orders: a1.orders||0, ordersPct: pct(a1.orders||0, a2.orders||0),
-      videos: a1.videos||0, videosPct: pct(a1.videos||0, a2.videos||0),
-      views: a1.views||0, viewsPct: pct(a1.views||0, a2.views||0),
-      creators: a1.creators||0, creatorsPct: pct(a1.creators||0, a2.creators||0),
-      newCreators: a1.newCreators||0, newCreatorsPct: pct(a1.newCreators||0, a2.newCreators||0),
-      retention: a1.retention||0, retentionDelta: delta(a1.retention||0, a2.retention||0),
-      gmvMax: { spend: a6.spend||0, revenue: a6.revenue||0, roi: a6.roi||0 },
-      msgs: a4.total?.msgs||0, msgsPct: pct(a4.total?.msgs||0, a5.total?.msgs||0),
-      samples: a4.total?.samples||0, samplesPct: pct(a4.total?.samples||0, a5.total?.samples||0),
-      tiers: Object.fromEntries(LVLS2.map(k => [k, {
-        creators: a3[k]?.creators||0, newCreators: a3[k]?.newCreators||0, videos: a3[k]?.videos||0, views: a3[k]?.views||0, gmv: a3[k]?.gmv||0,
-        gmvMaxSpend: a6[k]?.spend||undefined, gmvMaxRoi: a6[k]?.roi||undefined,
-        msgs: a4[k]?.msgs||0, msgsPct: pct(a4[k]?.msgs||0, a5[k]?.msgs||0),
-        samples: a4[k]?.samples||0, samplesPct: pct(a4[k]?.samples||0, a5[k]?.samples||0)
-      }]))
-    }
-    tables = { topCreators: phaseData.topCreators||[], topVideos: phaseData.topVideos||[], activeCreators: phaseData.activeCreators||[] }
-    agents = Array.isArray(phaseData.agents) ? phaseData.agents : []
-  }
-
-  // Save to app_config key 'live_report' — never touches weekly_reports
-  const liveData = {
-    report_date: w.reportDate,
-    label: w.label,
-    data_window: w.dataWindow,
-    d30,
-    tables,
-    agents,
-    analysis: { d30: '' },
-  }
-  const { error } = await supabase
-    .from('app_config')
-    .upsert({ key: 'live_report', value: JSON.stringify(liveData) }, { onConflict: 'key' })
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-
-  revalidatePath('/dashboard')
-  return NextResponse.json({ ok: true, reportDate: w.reportDate, gmv: d30.gmv })
+export async function POST() {
+  return retired('Manual live-report entry')
 }
 
-// GET — return Claude prompt using the same structure as the weekly report prompt
 export async function GET(req: NextRequest) {
   const token = req.cookies.get('rl-auth')?.value
   if (!token) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })

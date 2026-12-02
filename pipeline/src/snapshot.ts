@@ -3,7 +3,7 @@ import { Euka } from './euka.js'
 import { pullUsageRightsNow } from './pull.js'
 import { saveSnapshot } from './publish.js'
 import { laToday } from './dates.js'
-import { slack } from './slack.js'
+import { alert } from './notify.js'
 
 async function main() {
   const day = laToday()
@@ -16,6 +16,6 @@ async function main() {
 }
 main().catch(async (err: Error) => {
   console.error(err)
-  await slack(`:rotating_light: *Scorecard daily snapshot FAILED*: ${String(err.message).slice(0, 400)}. Usage-rights history will have a gap. Email sent to brandon@ruffliners.com.`)
+  await alert('FAILED', `Daily usage-rights snapshot failed: ${String(err.message).slice(0, 400)}. Usage-rights history will have a gap.`)
   process.exit(1)
 })

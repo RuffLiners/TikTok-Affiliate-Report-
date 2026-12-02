@@ -42,7 +42,7 @@ export function VideoTable({ videos, reportDate }: Props) {
       <table className="w-full text-xs">
         <thead className="bg-gray-50 border-b border-gray-100">
           <tr>
-            {['#','Creator','Product','GMV','Views','Orders','AOV','CVR','Likes','Comments','Prod Clicks','Posted'].map(h => (
+            {['#','Creator','Product','GMV','Views','Orders','AOV','CVR','Likes','Comments','Posted'].map(h => (
               <th key={h} className="px-3 py-2.5 text-left font-medium text-gray-500 whitespace-nowrap">{h}</th>
             ))}
           </tr>
@@ -74,7 +74,6 @@ export function VideoTable({ videos, reportDate }: Props) {
                 <td className="px-3 py-2 text-gray-600">{cvr}</td>
                 <td className="px-3 py-2 text-gray-600">{fN(v.likes)}</td>
                 <td className="px-3 py-2 text-gray-600">{v.cmt}</td>
-                <td className="px-3 py-2 text-gray-600">{v.clicks ?? '—'}</td>
                 <td className="px-3 py-2 whitespace-nowrap">
                   <div className="flex items-center gap-1.5">
                     <span className={isThisWeek ? 'text-emerald-700 font-semibold' : 'text-gray-400'}>{v.date}</span>

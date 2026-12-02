@@ -28,7 +28,10 @@ export async function POST(req: NextRequest) {
     const t = e?.period_type, k = String(e?.period_key ?? ''), line = e?.line as LineKey
     const v = e?.value === '' || e?.value == null ? NaN : Number(e.value)
     if (t !== 'week' && t !== 'month' && t !== 'month_check') { errors.push('period_type must be week, month or month_check'); continue }
-    if (t !== 'week' ? !/^\d{4}-\d{2}$/.test(k) : !/^\d{4}-\d{2}-\d{2}$/.test(k)) { errors.push(`bad period_key ${k}`); continue }
+    // month_check takes YYYY-MM (monthly spot-check) or a week's Sunday YYYY-MM-DD (the weekly Seller Center gate)
+    const keyOk = t === 'week' ? /^\d{4}-\d{2}-\d{2}$/.test(k) : t === 'month' ? /^\d{4}-\d{2}$/.test(k)
+      : /^\d{4}-\d{2}$/.test(k) || (/^\d{4}-\d{2}-\d{2}$/.test(k) && new Date(k + 'T00:00:00Z').getUTCDay() === 0)
+    if (!keyOk) { errors.push(`bad period_key ${k}`); continue }
     if (!(t === 'month_check' ? CHECK_ONLY_KEYS : MANUAL_KEYS).includes(line)) { errors.push(`line ${line} is not allowed for ${t}`); continue }
     if (!Number.isFinite(v) || v < 0) { errors.push(`${line}: value must be a non-negative number`); continue }
     const { data: old } = await supabase.from('scorecard_manual').select('value').eq('period_type', t).eq('period_key', k).eq('line', line).maybeSingle()

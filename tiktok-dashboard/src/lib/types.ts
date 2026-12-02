@@ -86,7 +86,7 @@ export interface Creator {
 export interface Video {
   h: string; ggmv: number; prod: string; gmv: number
   views: number; ord: number; aov: number; likes: number
-  cmt: number; clicks: number | null; date: string
+  cmt: number; clicks?: number | null; date: string
 }
 
 export interface ActiveCreator {
