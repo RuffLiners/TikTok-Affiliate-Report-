@@ -1,6 +1,6 @@
 # The weekly TikTok report: the ONLY job that writes the published report.
 # Euka pull -> report JSON -> scorecard -> validation gate -> commit tiktok-dashboard/data + logs -> Vercel deploys the
-# commit -> verify the deployed page -> Slack + email. Gate fail: nothing new is published, the page shows
+# commit -> verify the deployed page -> Slack + email (optional; the Claude "Weekly report watcher" task always alerts). Gate fail: nothing new is published, the page shows
 # "stale since <date>: <reason>", and Slack + email go out. Settings: pipeline/config/gate.json.
 # Cron only fires from the default branch (claude/friendly-gauss-AGnJ3).
 name: Weekly report
@@ -36,10 +36,15 @@ jobs:
       - name: Check secrets
         run: |
           missing=""
-          for v in EUKA_BEARER_TOKEN DASHBOARD_URL REPORT_PUBLISH_TOKEN SLACK_WEBHOOK_URL RESEND_API_KEY RESEND_FROM ALERT_EMAIL ANTHROPIC_API_KEY; do
+          for v in EUKA_BEARER_TOKEN DASHBOARD_URL REPORT_PUBLISH_TOKEN ANTHROPIC_API_KEY; do
             [ -n "${!v}" ] || missing="$missing $v"
           done
           if [ -n "$missing" ]; then echo "::error::Missing secrets/variables:$missing"; echo "MISSING=$missing" >> "$GITHUB_ENV"; exit 1; fi
+          # Slack and Resend are optional extra channels. The required alert path is the "Weekly report watcher"
+          # Claude scheduled task (Mondays 10:41 AM Central), which reads /api/build-info and sends push + email.
+          for v in SLACK_WEBHOOK_URL RESEND_API_KEY RESEND_FROM ALERT_EMAIL; do
+            [ -n "${!v}" ] || echo "::warning::$v not set: that alert channel is off (the Claude watcher still alerts)"
+          done
         env:
           EUKA_BEARER_TOKEN: ${{ secrets.EUKA_BEARER_TOKEN }}
           REPORT_PUBLISH_TOKEN: ${{ secrets.REPORT_PUBLISH_TOKEN }}
