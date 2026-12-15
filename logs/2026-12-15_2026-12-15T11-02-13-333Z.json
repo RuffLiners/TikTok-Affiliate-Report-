@@ -1,0 +1,13 @@
+{
+ "timestamp": "2026-12-15T11:02:13.333Z",
+ "finishedAt": "2026-12-15T11:02:13.648Z",
+ "durationSec": 0,
+ "reportDate": "2026-12-15",
+ "runId": "49524893592",
+ "runUrl": "https://github.com/RuffLiners/TikTok-Affiliate-Report-/actions/runs/49524893592",
+ "outcome": "FAILED",
+ "failedStep": "euka connect",
+ "reason": "euka connect: Euka rejected EUKA_BEARER_TOKEN (missing, expired or not a long-lived token): Streamable HTTP error: Error POSTing to endpoint: {\"error\":\"invalid_token\",\"error_description\":\"No authorization provided\"}",
+ "checks": [],
+ "rowCounts": {}
+}
